@@ -7,22 +7,37 @@ const parseDoc = (filePath: string) => {
 };
 export default parseDoc;
 
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
 const parse = (description: DataDescription, targetRef = '#'): any => {
   const part = description.getObject(targetRef);
   if (Array.isArray(part)) {
     part.forEach((item, i) => {
-      if (typeof item === 'object') {
+      if (item !== null && typeof item === 'object') {
         part[i] = parse(description, joinRefPath(targetRef, `${i}`));
       }
     });
-  } else if (typeof part === 'object') {
+  } else if (isObject(part)) {
     const keys = Object.keys(part);
-    if (keys.length === 1 && keys[0] === '$ref') {
+    if (typeof part['$ref'] === 'string') {
       const { dsc, ref } = loadNewDocumentIfNeeded(description, part['$ref']);
-      return parse(dsc, ref);
+      const resolved = parse(dsc, ref);
+      const siblingKeys = keys.filter((key) => key !== '$ref');
+      if (siblingKeys.length === 0 || !isObject(resolved)) {
+        return resolved;
+      }
+      const merged: Record<string, unknown> = { ...resolved };
+      siblingKeys.forEach((key) => {
+        merged[key] =
+          part[key] !== null && typeof part[key] === 'object'
+            ? parse(description, joinRefPath(targetRef, key))
+            : part[key];
+      });
+      return merged;
     } else {
       keys.forEach((key) => {
-        if (typeof part[key] === 'object') {
+        if (part[key] !== null && typeof part[key] === 'object') {
           part[key] = parse(description, joinRefPath(targetRef, key));
         }
       });
@@ -35,8 +50,8 @@ const joinRefPath = (targetRef: string, key: string) =>
   `${targetRef}/${key.replace(/~/g, '~0').replace(/\//g, '~1')}`;
 
 const loadNewDocumentIfNeeded = (dsc: DataDescription, ref: string) => {
-  // './remote-ref.yml#/local/ref'
-  const [remoteRef, localRef] = ref.split('#');
+  // './remote-ref.yml#/local/ref' or './remote-ref.yml'
+  const [remoteRef, localRef = ''] = ref.split('#');
 
   // return the parsed oject if only local reference
   if (!remoteRef) {

@@ -157,6 +157,129 @@ describe('parseDoc', () => {
         const actual = parseDoc('foo.yaml');
         expect(actual).toEqual(expected);
       });
+      test('objects with $ref and sibling properties (issue #21)', () => {
+        DataDescription.load = jest.fn(
+          () =>
+            new DataDescription({
+              components: {
+                schemas: {
+                  Base: {
+                    type: 'object',
+                    description: 'base description',
+                    properties: {
+                      id: { type: 'integer' }
+                    }
+                  },
+                  Extra: {
+                    type: 'string'
+                  },
+                  Extended: {
+                    $ref: '#/components/schemas/Base',
+                    description: 'overridden description',
+                    nullable: null,
+                    extra: { $ref: '#/components/schemas/Extra' }
+                  }
+                }
+              }
+            })
+        );
+        const expected = {
+          components: {
+            schemas: {
+              Base: {
+                type: 'object',
+                description: 'base description',
+                properties: {
+                  id: { type: 'integer' }
+                }
+              },
+              Extra: {
+                type: 'string'
+              },
+              Extended: {
+                type: 'object',
+                description: 'overridden description',
+                nullable: null,
+                properties: {
+                  id: { type: 'integer' }
+                },
+                extra: {
+                  type: 'string'
+                }
+              }
+            }
+          }
+        };
+
+        const actual = parseDoc('foo.yaml');
+        expect(actual).toEqual(expected);
+      });
+      test('object with $ref resolving to a non-object alongside siblings and null values', () => {
+        DataDescription.load = jest.fn(
+          () =>
+            new DataDescription({
+              target: 'scalar-value',
+              wrapper: {
+                $ref: '#/target',
+                ignoredSibling: true
+              },
+              items: [null, 'plain', { $ref: '#/target' }],
+              empty: null
+            })
+        );
+
+        const actual = parseDoc('foo.yaml');
+        expect(actual).toEqual({
+          target: 'scalar-value',
+          wrapper: 'scalar-value',
+          items: [null, 'plain', 'scalar-value'],
+          empty: null
+        });
+      });
+      test('whole-file $ref without # fragment (issue #22)', () => {
+        const docs: Record<string, Record<string, unknown>> = {
+          '/root/main.yaml': {
+            whole: { $ref: './child.yaml' },
+            extended: {
+              $ref: './child.yaml',
+              extra: 'added'
+            }
+          },
+          '/root/child.yaml': {
+            type: 'object',
+            nested: { $ref: './leaf.yaml' }
+          },
+          '/root/leaf.yaml': {
+            type: 'string'
+          }
+        };
+
+        DataDescription.load = jest.fn((filePath: string) => {
+          const normalized = filePath.replace(/\\/g, '/');
+          const key = Object.keys(docs).find((k) => normalized.endsWith(k));
+          if (!key) {
+            throw new Error(`Unexpected path: ${filePath}`);
+          }
+          const dsc = new DataDescription(
+            JSON.parse(JSON.stringify(docs[key]))
+          );
+          dsc.baseFilePath = key;
+          return dsc;
+        });
+
+        const actual = parseDoc('/root/main.yaml');
+        expect(actual).toEqual({
+          whole: {
+            type: 'object',
+            nested: { type: 'string' }
+          },
+          extended: {
+            type: 'object',
+            nested: { type: 'string' },
+            extra: 'added'
+          }
+        });
+      });
     });
   });
 });
